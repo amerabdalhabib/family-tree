@@ -1,0 +1,25 @@
+{
+  "name": "open-family-tree",
+  "version": "1.0.0",
+  "description": "Self-hosted collaborative family tree with GEDCOM import/export",
+  "main": "src/node.js",
+  "private": true,
+  "scripts": {
+    "start": "node --no-warnings=ExperimentalWarning src/node.js",
+    "dev": "node --no-warnings=ExperimentalWarning --watch src/node.js",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "wrangler deploy"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.22"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "devDependencies": {
+    "wrangler": "^4.168.0"
+  }
+}

@@ -1,0 +1,22 @@
+services:
+  family-tree:
+    build: .
+    # or use your published image: image: ghcr.io/<you>/<repo>:latest
+    container_name: family-tree
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      APP_URL: "https://tree.example.com"   # used in password-reset links
+      ALLOW_SIGNUP: "true"                  # "false" = invite-only
+      MAX_TREES_PER_USER: "10"
+      MAX_PEOPLE_PER_TREE: "50000"
+      ADMIN_EMAILS: ""                      # extra site admins, comma-separated
+      # Password-reset email via Resend (https://resend.com). Without these, reset links are printed to the logs.
+      RESEND_API_KEY: ""
+      MAIL_FROM: "Family Tree <noreply@example.com>"
+    volumes:
+      - family-tree-data:/data
+
+volumes:
+  family-tree-data:

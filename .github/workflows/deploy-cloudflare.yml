@@ -1,0 +1,28 @@
+# Deploys to Cloudflare Workers + D1 on every push to main.
+# Repository secrets needed:
+#   CLOUDFLARE_API_TOKEN   – token with "Edit Cloudflare Workers" + D1 edit permissions
+#   CLOUDFLARE_ACCOUNT_ID  – your account id
+#   D1_DATABASE_ID         – id printed by `npx wrangler d1 create family-tree`
+name: Deploy to Cloudflare
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: ${{ vars.DEPLOY_CLOUDFLARE != 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Insert D1 database id
+        run: sed -i "s/REPLACE_WITH_YOUR_D1_DATABASE_ID/${{ secrets.D1_DATABASE_ID }}/" wrangler.toml
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
