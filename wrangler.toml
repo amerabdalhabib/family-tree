@@ -27,3 +27,11 @@ MAIL_FROM = "Family Tree <noreply@example.com>"
 N8N_MAIL_URL = ""          # n8n webhook that sends the mail
 TURNSTILE_SITE_KEY = ""    # public key of the Turnstile widget
 # Secrets (never put these here): wrangler secret put N8N_MAIL_SECRET / TURNSTILE_SECRET
+
+# Daily backup of every tree as a GEDCOM file. Enable R2 in the Cloudflare dashboard, create the bucket
+# (npx wrangler r2 bucket create family-tree-backups), then uncomment these lines.
+# [[r2_buckets]]
+# binding = "BACKUPS"
+# bucket_name = "family-tree-backups"
+# [triggers]
+# crons = ["17 20 * * *"]
