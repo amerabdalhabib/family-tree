@@ -14,7 +14,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "family-tree"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "510358f2-691d-4dea-b41e-cb1fb83f4cc4"
 
 # Service settings (see README). Secrets go in with:  npx wrangler secret put RESEND_API_KEY
 [vars]
