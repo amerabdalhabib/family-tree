@@ -23,17 +23,31 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS resets (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
+  `CREATE TABLE IF NOT EXISTS email_codes (
+    user_id TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0, sent_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS mail_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT, to_email TEXT,
+    ok INTEGER NOT NULL, via TEXT, error TEXT)`,
 ];
 
 // Run after SCHEMA, once the people table is known to have the tree_id column.
 export const INDEXES = [
   `CREATE INDEX IF NOT EXISTS people_tree_updated ON people (tree_id, updated_at)`,
   `CREATE INDEX IF NOT EXISTS activity_tree ON activity (tree_id, id)`,
+  `CREATE INDEX IF NOT EXISTS users_created ON users (created_at)`,
 ];
 
 // Columns added after the first release: [table, column, definition].
+// `verified` defaults to 1 so accounts made before email verification existed keep working;
+// new sign-ups are inserted with verified = 0.
 export const ADDED_COLUMNS = [
   ['users', 'lang', 'TEXT'],
+  ['users', 'verified', 'INTEGER NOT NULL DEFAULT 1'],
+  ['users', 'ip', 'TEXT'],
+  ['users', 'country', 'TEXT'],
+  ['users', 'last_login_at', 'INTEGER'],
+  ['users', 'logins', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 // Upgrade a version-1 (single tree) database: everything becomes one tree,

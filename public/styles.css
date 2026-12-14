@@ -212,3 +212,15 @@ label.chk input { width: 20px; height: 20px; accent-color: var(--leaf); flex: no
   .grid2 { grid-template-columns: minmax(0, 1fr) }
 }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none } }
+
+/* theme switch, bot check, code input */
+.themes { display: flex; gap: 4px; padding: 2px 6px 6px }
+.themes button { flex: 1; justify-content: center; min-height: 38px; border: 1px solid var(--line) !important; border-radius: 9px }
+.themes button.on { background: var(--green) !important; color: #fff }
+.themes button.on .ic { color: #fff }
+.authlang { display: flex; gap: 6px }
+.ts { margin: 2px 0 10px; min-height: 0 }
+.otp { font: 600 28px/1 ui-monospace, Menlo, monospace !important; letter-spacing: 12px; text-align: center; direction: ltr }
+.authcard .switch button:disabled { color: var(--muted); text-decoration: none; cursor: default }
+.byline { margin: 18px 0 0; font-size: 12.5px; color: var(--muted); text-align: center }
+.byline a { color: inherit }

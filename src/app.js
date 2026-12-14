@@ -7,7 +7,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { hashPassword, verifyPassword, token, newId } from './auth.js';
 import { importGedcom, exportGedcom } from './gedcom.js';
 import { SCHEMA, INDEXES, ADDED_COLUMNS, legacyMigration } from './schema.js';
-import { sendResetEmail } from './mail.js';
+import { buildMail, sendMail } from './mail.js';
 
 const RANK = { viewer: 1, editor: 2, owner: 3 };
 const DAY = 86400000;
@@ -110,6 +110,53 @@ export function createApp(getDb, getEnv = () => ({})) {
   const ip = c => c.req.header('cf-connecting-ip') || (c.req.header('x-forwarded-for') || '').split(',')[0].trim() || c.req.header('x-real-ip') || 'local';
   const origin = c => conf(c).appUrl || new URL(c.req.url).origin;
   const err = (c, code, status = 400) => c.json({ error: code }, status);
+  const country = c => c.req.header('cf-ipcountry') || null;
+
+  // Settings the admin panel can change live (D1 `settings` table); env vars are the defaults.
+  async function setting(d, key) {
+    const r = await d.first('SELECT value FROM settings WHERE key = ?', [key]).catch(() => null);
+    return r ? r.value : null;
+  }
+  async function signupOpen(c) {
+    const v = await setting(c.get('db'), 'signup_open');
+    return v === null ? conf(c).signup : v === 'true';
+  }
+  const secretOf = async (c, envKey, settingKey) => env(c)[envKey] || (await setting(c.get('db'), settingKey)) || '';
+
+  // Cloudflare Turnstile. Skipped (with a log line) until a secret is configured, so a fresh install still works.
+  async function humanCheck(c, tokenValue) {
+    const secret = await secretOf(c, 'TURNSTILE_SECRET', 'turnstile_secret');
+    if (!secret) { console.warn('TURNSTILE_SECRET not set: skipping bot check'); return true; }
+    if (!tokenValue) return false;
+    try {
+      const fd = new FormData();
+      fd.append('secret', secret);
+      fd.append('response', String(tokenValue).slice(0, 2048));
+      const remote = c.req.header('cf-connecting-ip');
+      if (remote) fd.append('remoteip', remote);
+      const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: fd });
+      const j = await r.json();
+      return !!j.success;
+    } catch (e) { console.error('turnstile', e); return false; }
+  }
+
+  async function mail(c, kind, to, vars) {
+    const d = c.get('db');
+    const msg = buildMail(kind, vars);
+    const res = await sendMail(env(c), await secretOf(c, 'N8N_MAIL_SECRET', 'n8n_mail_secret'), to, msg, kind);
+    await d.run('INSERT INTO mail_log (at, kind, to_email, ok, via, error) VALUES (?, ?, ?, ?, ?, ?)',
+      [Date.now(), kind, to, res.ok ? 1 : 0, res.via || null, res.error ? S(res.error, 300) : null]).catch(() => {});
+    return res.ok;
+  }
+
+  const sha = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  async function sendCode(c, u) {
+    const d = c.get('db');
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+    await d.run('INSERT OR REPLACE INTO email_codes (user_id, code_hash, expires_at, attempts, sent_at) VALUES (?, ?, ?, 0, ?)',
+      [u.id, await sha(u.id + ':' + code), Date.now() + 15 * 60000, Date.now()]);
+    return mail(c, 'code', u.email, { lang: u.lang || 'en', name: u.name, code });
+  }
 
   async function tooMany(d, key, max, windowMs) {
     const now = Date.now();
@@ -143,13 +190,19 @@ export function createApp(getDb, getEnv = () => ({})) {
     c.set('db', d);
     const sid = getCookie(c, 'sid');
     if (sid) {
-      const u = await d.first('SELECT u.id, u.name, u.email, u.role, u.lang FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?', [sid, Date.now()]);
+      const u = await d.first('SELECT u.id, u.name, u.email, u.role, u.lang, u.verified FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?', [sid, Date.now()]);
       if (u) c.set('user', u);
     }
     await next();
   });
 
-  const signedIn = async (c, next) => (c.get('user') ? next() : err(c, 'auth_required', 401));
+  const signedInAny = async (c, next) => (c.get('user') ? next() : err(c, 'auth_required', 401));
+  const signedIn = async (c, next) => {
+    const u = c.get('user');
+    if (!u) return err(c, 'auth_required', 401);
+    if (!u.verified) return err(c, 'not_verified', 403);
+    return next();
+  };
   const body = async c => { try { return await c.req.json(); } catch { return {}; } };
   const activity = (treeId, userId, action, personId, summary) => [
     'INSERT INTO activity (tree_id, at, user_id, action, person_id, summary) VALUES (?, ?, ?, ?, ?, ?)',
@@ -159,15 +212,19 @@ export function createApp(getDb, getEnv = () => ({})) {
   // ---------- account ----------
   app.get('/api/me', async c => {
     const u = c.get('user');
-    const cf = conf(c);
+    const open = await signupOpen(c);
+    const turnstileKey = env(c).TURNSTILE_SITE_KEY || null;
     if (!u) {
       const n = await c.get('db').first('SELECT COUNT(*) AS n FROM users', []);
-      return c.json({ user: null, signupOpen: cf.signup || !n?.n, trees: [] });
+      return c.json({ user: null, signupOpen: open || !n?.n, trees: [], turnstileKey });
+    }
+    if (!u.verified) {
+      return c.json({ user: { id: u.id, name: u.name, email: u.email, lang: u.lang || null, verified: false }, trees: [], signupOpen: open, turnstileKey });
     }
     const trees = await c.get('db').all(
       `SELECT t.id, t.title, m.role, (SELECT COUNT(*) FROM people p WHERE p.tree_id = t.id AND p.deleted = 0) AS people
        FROM tree_members m JOIN trees t ON t.id = m.tree_id WHERE m.user_id = ? ORDER BY t.created_at`, [u.id]);
-    return c.json({ user: { id: u.id, name: u.name, email: u.email, lang: u.lang || null, admin: !!isAdmin(c, u) }, trees, signupOpen: cf.signup });
+    return c.json({ user: { id: u.id, name: u.name, email: u.email, lang: u.lang || null, verified: true, admin: !!isAdmin(c, u) }, trees, signupOpen: open, turnstileKey });
   });
 
   const validAccount = b => {
@@ -197,22 +254,28 @@ export function createApp(getDb, getEnv = () => ({})) {
     const b = await body(c);
     const n = await d.first('SELECT COUNT(*) AS n FROM users', []);
     const first = !n?.n;
+    const open = await signupOpen(c);
     // When public signup is off, people can still join with an invite link.
-    if (!conf(c).signup && !first && !b.invite) return err(c, 'signup_closed', 403);
+    if (!open && !first && !b.invite) return err(c, 'signup_closed', 403);
     if (await tooMany(d, 'signup:' + ip(c), 10, 3600000)) return err(c, 'too_many', 429);
+    if (!(await humanCheck(c, b.turnstile))) return err(c, 'captcha', 403);
     const a = validAccount(b);
     if (a.error) return err(c, a.error);
     if (await d.first('SELECT id FROM users WHERE email = ?', [a.email])) return err(c, 'email_taken', 409);
-    if (b.invite && !conf(c).signup && !first) {
+    if (b.invite && !open && !first) {
       const i = await d.first('SELECT used_by, expires_at FROM invites WHERE token = ?', [S(b.invite, 100)]);
       if (!i || i.used_by || i.expires_at < Date.now()) return err(c, 'invite_invalid');
     }
     const id = newId();
-    await d.run('INSERT INTO users (id, email, name, pass, role, lang, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [id, a.email, a.name, await hashPassword(a.password), first ? 'admin' : 'user', a.lang, Date.now()]);
+    const now = Date.now();
+    // The very first account (the site owner) skips the email code so a fresh install can't lock itself out.
+    await d.run('INSERT INTO users (id, email, name, pass, role, lang, created_at, verified, ip, country, last_login_at, logins) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)',
+      [id, a.email, a.name, await hashPassword(a.password), first ? 'admin' : 'user', a.lang, now, first ? 1 : 0, ip(c), country(c), now]);
     const joined = b.invite ? await joinInvite(d, b.invite, id) : null;
     await startSession(c, d, id);
-    return c.json({ ok: true, treeId: joined });
+    let mailed = true;
+    if (!first) mailed = await sendCode(c, { id, email: a.email, name: a.name, lang: a.lang });
+    return c.json({ ok: true, treeId: joined, verify: !first, mailed });
   });
 
   app.post('/api/login', async c => {
@@ -220,15 +283,48 @@ export function createApp(getDb, getEnv = () => ({})) {
     const b = await body(c);
     const email = S(b.email, 200).trim().toLowerCase();
     if (await tooMany(d, 'login:' + email, 10, 900000) || await tooMany(d, 'loginip:' + ip(c), 40, 900000)) return err(c, 'too_many', 429);
+    if (!(await humanCheck(c, b.turnstile))) return err(c, 'captcha', 403);
     const u = await d.first('SELECT * FROM users WHERE email = ?', [email]);
     if (!u || !(await verifyPassword(String(b.password || ''), u.pass))) {
       await new Promise(r => setTimeout(r, 300));
       return err(c, 'bad_login', 401);
     }
     await d.run('DELETE FROM sessions WHERE expires_at < ?', [Date.now()]);
+    await d.run('UPDATE users SET last_login_at = ?, logins = logins + 1, country = COALESCE(?, country) WHERE id = ?', [Date.now(), country(c), u.id]);
     await startSession(c, d, u.id);
     const joined = b.invite ? await joinInvite(d, b.invite, u.id) : null;
-    return c.json({ ok: true, treeId: joined });
+    return c.json({ ok: true, treeId: joined, verify: !u.verified });
+  });
+
+  // Email verification: a 6-digit code, 15 minutes, 5 tries.
+  app.post('/api/verify', signedInAny, async c => {
+    const d = c.get('db');
+    const u = c.get('user');
+    if (u.verified) return c.json({ ok: true });
+    const code = String((await body(c)).code || '').replace(/\D/g, '').slice(0, 6);
+    const r = await d.first('SELECT * FROM email_codes WHERE user_id = ?', [u.id]);
+    if (!r || r.expires_at < Date.now()) return err(c, 'bad_code');
+    if (r.attempts >= 5) return err(c, 'too_many', 429);
+    if (code.length !== 6 || (await sha(u.id + ':' + code)) !== r.code_hash) {
+      await d.run('UPDATE email_codes SET attempts = attempts + 1 WHERE user_id = ?', [u.id]);
+      return err(c, 'bad_code');
+    }
+    await d.batch([
+      ['UPDATE users SET verified = 1 WHERE id = ?', [u.id]],
+      ['DELETE FROM email_codes WHERE user_id = ?', [u.id]],
+    ]);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/verify/resend', signedInAny, async c => {
+    const d = c.get('db');
+    const u = c.get('user');
+    if (u.verified) return c.json({ ok: true });
+    const r = await d.first('SELECT sent_at FROM email_codes WHERE user_id = ?', [u.id]);
+    const wait = r ? Math.ceil((r.sent_at + 60000 - Date.now()) / 1000) : 0;
+    if (wait > 0) return c.json({ error: 'wait', wait }, 429);
+    if (await tooMany(d, 'resend:' + u.id, 8, 3600000)) return err(c, 'too_many', 429);
+    return (await sendCode(c, u)) ? c.json({ ok: true }) : err(c, 'mail_failed', 502);
   });
 
   app.post('/api/logout', async c => {
@@ -238,7 +334,7 @@ export function createApp(getDb, getEnv = () => ({})) {
     return c.json({ ok: true });
   });
 
-  app.patch('/api/me', signedIn, async c => {
+  app.patch('/api/me', signedInAny, async c => {
     const b = await body(c);
     const u = c.get('user');
     const name = b.name !== undefined ? S(b.name, 80).trim() : u.name;
@@ -266,11 +362,12 @@ export function createApp(getDb, getEnv = () => ({})) {
     const b = await body(c);
     const email = S(b.email, 200).trim().toLowerCase();
     if (await tooMany(d, 'forgot:' + email, 3, 3600000) || await tooMany(d, 'forgotip:' + ip(c), 10, 3600000)) return err(c, 'too_many', 429);
+    if (!(await humanCheck(c, b.turnstile))) return err(c, 'captcha', 403);
     const u = await d.first('SELECT id, email, lang FROM users WHERE email = ?', [email]);
     if (u) {
       const t = token(24);
       await d.run('INSERT INTO resets (token, user_id, expires_at) VALUES (?, ?, ?)', [t, u.id, Date.now() + 3600000]);
-      await sendResetEmail(env(c), { to: u.email, lang: LANGS.includes(b.lang) ? b.lang : u.lang || 'en', link: `${origin(c)}/?reset=${t}` });
+      await mail(c, 'reset', u.email, { lang: LANGS.includes(b.lang) ? b.lang : u.lang || 'en', link: `${origin(c)}/?reset=${t}` });
     }
     return c.json({ ok: true }); // same answer either way, so emails can't be probed
   });
@@ -282,7 +379,7 @@ export function createApp(getDb, getEnv = () => ({})) {
     if (!r) return err(c, 'bad_token');
     if (String(b.password || '').length < 8) return err(c, 'short_password');
     await d.batch([
-      ['UPDATE users SET pass = ? WHERE id = ?', [await hashPassword(String(b.password)), r.user_id]],
+      ['UPDATE users SET pass = ?, verified = 1 WHERE id = ?', [await hashPassword(String(b.password)), r.user_id]],
       ['DELETE FROM sessions WHERE user_id = ?', [r.user_id]],
       ['DELETE FROM resets WHERE user_id = ? OR expires_at < ?', [r.user_id, Date.now()]],
     ]);

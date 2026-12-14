@@ -27,10 +27,10 @@ async function api(path, { method = 'GET', body } = {}) {
   try { r = await fetch(path, opt); } catch { throw Object.assign(new Error(t('err_network')), { status: 0 }); }
   let j = {};
   try { j = await r.json(); } catch {}
-  if (!r.ok) throw Object.assign(new Error(errText(j.error)), { status: r.status, code: j.error });
+  if (!r.ok) throw Object.assign(new Error(errText(j.error, j)), { status: r.status, code: j.error, wait: j.wait });
   return j;
 }
-const errText = code => { const s = t('err_' + (code || 'server')); return s.startsWith('err_') ? t('err_server') : s; };
+const errText = (code, j = {}) => { const s = t('err_' + (code || 'server'), { s: fmtNum(j.wait || 60) }); return s.startsWith('err_') ? t('err_server') : s; };
 const tapi = (path, opt) => api(`/api/t/${encodeURIComponent(TREE.id)}${path}`, opt);
 function toast(msg) {
   const el = $('#toast');
@@ -569,6 +569,21 @@ async function adminDlg() {
   openDlg(`<h2>${esc(t('site_stats'))}</h2><div class="stats">${cell(s.users, 'stat_users')}${cell(s.newUsers7d, 'stat_new_users')}${cell(s.trees, 'stat_trees')}${cell(s.people, 'stat_people')}${cell(s.edits7d, 'stat_edits')}</div>${footer(null, t('close'))}`, () => {});
 }
 
+// ---------- theme (auto / light / dark) ----------
+function getTheme() { return store.get('ft-theme') || 'auto'; }
+function setTheme(v) {
+  store.set('ft-theme', v);
+  if (v === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = v;
+  paintTheme();
+}
+function paintTheme() {
+  const v = getTheme();
+  document.querySelectorAll('[data-theme-set]').forEach(b => b.classList.toggle('on', b.dataset.themeSet === v));
+  const ab = $('#authThemeBtn use');
+  if (ab) ab.setAttribute('href', '#i-' + (v === 'light' ? 'sun' : v === 'dark' ? 'moon' : 'auto'));
+}
+
 // ---------- menus ----------
 function closeMenus(except) { document.querySelectorAll('.menu').forEach(m => { if (m !== except) m.hidden = true; }); }
 function toggleMenu(menu) { const open = menu.hidden; closeMenus(); menu.hidden = !open; }
@@ -629,6 +644,38 @@ function searchResults() {
   return list;
 }
 
+// ---------- bot check (Cloudflare Turnstile) ----------
+// Invisible unless Cloudflare is unsure; then it shows a small check box in the form.
+let TS_KEY = null, tsReady = null;
+function loadTurnstile() {
+  if (!TS_KEY || DEMO) return Promise.resolve(false);
+  if (!tsReady) tsReady = new Promise(res => {
+    window.__tsLoaded = () => res(true);
+    const j = document.createElement('script');
+    j.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__tsLoaded';
+    j.async = true; j.onerror = () => res(false);
+    document.head.appendChild(j);
+  });
+  return tsReady;
+}
+function mountTurnstile(box) {
+  const st = { token: '', id: null, waiters: [] };
+  loadTurnstile().then(ok => {
+    if (!ok || !window.turnstile || !box.isConnected) return;
+    st.id = turnstile.render(box, {
+      sitekey: TS_KEY, appearance: 'interaction-only', language: getLang(),
+      theme: document.documentElement.dataset.theme || 'auto',
+      callback: v => { st.token = v; st.waiters.splice(0).forEach(f => f(v)); },
+      'expired-callback': () => { st.token = ''; },
+      'error-callback': () => { st.token = ''; st.waiters.splice(0).forEach(f => f('')); },
+    });
+  });
+  st.get = () => (!TS_KEY || DEMO) ? Promise.resolve('') : st.token ? Promise.resolve(st.token)
+    : new Promise(res => { st.waiters.push(res); setTimeout(() => res(st.token), 12000); });
+  st.reset = () => { st.token = ''; if (st.id !== null && window.turnstile) turnstile.reset(st.id); };
+  return st;
+}
+
 // ---------- auth screens ----------
 function showAuth(mode, info = {}) {
   showAuth.last = [mode, info];
@@ -636,29 +683,54 @@ function showAuth(mode, info = {}) {
   $('#auth').hidden = false;
   const f = $('#authForm');
   $('#authErr').textContent = '';
+  clearInterval(showAuth.timer);
   const field = (n, label, type = 'text', ac = '', val = '') => `<label class="f">${esc(label)}<input name="${n}" type="${type}" autocomplete="${ac}" value="${esc(val)}" required></label>`;
   const sw = (k, mode2) => `<button type="button" data-sw="${mode2}">${esc(t(k))}</button>`;
   const set = (title, lead, html) => { $('#authTitle').textContent = title; $('#authLead').textContent = lead; f.innerHTML = html; };
+  const ts = '<div class="ts" id="tsBox"></div>';
   if (mode === 'signup') {
     set(info.title ? t('join_title', { title: info.title }) : t('signup_title'), info.title ? t('join_lead', { role: roleName(info.role) }) : t('signup_lead'),
       `${field('name', t('your_name'), 'text', 'name')}${field('email', t('email'), 'email', 'email')}${field('password', t('password_new_hint'), 'password', 'new-password')}
-       <button class="pbtn main">${esc(info.title ? t('join_btn') : t('create_account'))}</button><p class="switch">${esc(t('have_account'))} ${sw('sign_in', 'login')}</p>`);
+       ${ts}<button class="pbtn main">${esc(info.title ? t('join_btn') : t('create_account'))}</button><p class="switch">${esc(t('have_account'))} ${sw('sign_in', 'login')}</p>`);
   } else if (mode === 'forgot') {
-    set(t('forgot_title'), t('forgot_lead'), `${field('email', t('email'), 'email', 'email')}<button class="pbtn main">${esc(t('send_link'))}</button><p class="switch">${sw('back_sign_in', 'login')}</p>`);
+    set(t('forgot_title'), t('forgot_lead'), `${field('email', t('email'), 'email', 'email')}${ts}<button class="pbtn main">${esc(t('send_link'))}</button><p class="switch">${sw('back_sign_in', 'login')}</p>`);
   } else if (mode === 'reset') {
     set(t('reset_title'), t('reset_lead'), `${field('password', t('password_new_hint'), 'password', 'new-password')}<button class="pbtn main">${esc(t('save_password'))}</button>`);
+  } else if (mode === 'verify') {
+    set(t('verify_title'), t('verify_lead', { email: info.email || ME?.email || '' }),
+      `<label class="f">${esc(t('code'))}<input name="code" class="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" required placeholder="••••••"></label>
+       <button class="pbtn main">${esc(t('verify_btn'))}</button>
+       <p class="switch"><button type="button" id="resendBtn" data-resend>${esc(t('resend'))}</button></p>
+       <p class="switch">${sw('wrong_email', 'logout')}</p>`);
   } else if (mode === 'welcome') {
     set(t('welcome_title', { name: ME.name }), t('welcome_lead'), `${field('title', t('tree_name'), 'text', 'off', '')}<button class="pbtn main">${esc(t('create_tree'))}</button><p class="switch">${sw('sign_out', 'logout')}</p>`);
     f.querySelector('input').placeholder = t('tree_name_ph');
   } else {
     set(info.title ? t('join_title', { title: info.title }) : t('sign_in_title'), info.title ? t('join_signin_lead') : t('sign_in_lead'),
-      `${field('email', t('email'), 'email', 'email')}${field('password', t('password'), 'password', 'current-password')}<button class="pbtn main">${esc(t('sign_in'))}</button>
+      `${field('email', t('email'), 'email', 'email')}${field('password', t('password'), 'password', 'current-password')}${ts}<button class="pbtn main">${esc(t('sign_in'))}</button>
        <p class="switch">${sw('forgot_link', 'forgot')}</p>${SIGNUP_OPEN || info.invite ? `<p class="switch">${esc(t('no_account'))} ${sw('create_account', 'signup')}</p>` : ''}`);
   }
+  const human = f.querySelector('#tsBox') ? mountTurnstile(f.querySelector('#tsBox')) : null;
   f.querySelectorAll('[data-sw]').forEach(b => b.addEventListener('click', async () => {
-    if (b.dataset.sw === 'logout') { await api('/api/logout', { method: 'POST' }); location.href = '/'; return; }
+    if (b.dataset.sw === 'logout') { await api('/api/logout', { method: 'POST' }).catch(() => {}); location.href = '/'; return; }
     showAuth(b.dataset.sw, info);
   }));
+  // Resend countdown on the verify screen.
+  const rb = f.querySelector('[data-resend]');
+  if (rb) {
+    let left = info.wait ?? 60;
+    const tick = () => {
+      rb.disabled = left > 0;
+      rb.textContent = left > 0 ? t('resend_in', { s: fmtNum(left) }) : t('resend');
+      left--;
+    };
+    tick();
+    showAuth.timer = setInterval(tick, 1000);
+    rb.onclick = async () => {
+      try { await api('/api/verify/resend', { method: 'POST' }); toast(t('code_sent')); left = 60; tick(); }
+      catch (e) { if (e.code === 'wait') { left = e.wait || 60; tick(); } else $('#authErr').textContent = e.message; }
+    };
+  }
   f.onsubmit = async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(f));
@@ -667,14 +739,21 @@ function showAuth(mode, info = {}) {
     $('#authErr').textContent = '';
     try {
       let r = {};
-      if (mode === 'signup') r = await api('/api/signup', { method: 'POST', body: { ...fd, lang: getLang(), invite: info.invite } });
-      else if (mode === 'login') r = await api('/api/login', { method: 'POST', body: { ...fd, invite: info.invite } });
-      else if (mode === 'forgot') { await api('/api/forgot', { method: 'POST', body: { ...fd, lang: getLang() } }); $('#authLead').textContent = t('forgot_sent'); f.innerHTML = ''; return; }
+      const turnstile = human ? await human.get() : '';
+      if (mode === 'signup') r = await api('/api/signup', { method: 'POST', body: { ...fd, lang: getLang(), invite: info.invite, turnstile } });
+      else if (mode === 'login') r = await api('/api/login', { method: 'POST', body: { ...fd, invite: info.invite, turnstile } });
+      else if (mode === 'forgot') { await api('/api/forgot', { method: 'POST', body: { ...fd, lang: getLang(), turnstile } }); $('#authLead').textContent = t('forgot_sent'); f.innerHTML = ''; return; }
       else if (mode === 'reset') await api('/api/reset', { method: 'POST', body: { token: info.token, password: fd.password } });
+      else if (mode === 'verify') await api('/api/verify', { method: 'POST', body: { code: fd.code } });
       else if (mode === 'welcome') { r = await api('/api/trees', { method: 'POST', body: { title: fd.title } }); r.treeId = r.id; }
       history.replaceState(null, '', r.treeId ? `/t/${r.treeId}` : '/');
-      boot(r.treeId);
-    } catch (err) { $('#authErr').textContent = err.message; }
+      if (r.verify) {
+        showAuth('verify', { email: fd.email, treeId: r.treeId });
+        if (r.mailed === false) $('#authErr').textContent = t('err_mail_failed');
+        return;
+      }
+      boot(r.treeId || info.treeId);
+    } catch (err) { $('#authErr').textContent = err.message; human?.reset(); }
     finally { btn.disabled = false; }
   };
   f.querySelector('input')?.focus();
@@ -716,6 +795,7 @@ async function boot(preferTree) {
   try { me = await api('/api/me'); }
   catch { document.body.innerHTML = `<p style="padding:24px">${esc(t('err_network'))}</p>`; return; }
   SIGNUP_OPEN = me.signupOpen;
+  TS_KEY = me.turnstileKey || null;
   const qs = new URLSearchParams(location.search);
   const invite = qs.get('invite'), reset = qs.get('reset');
   if (reset) return showAuth('reset', { token: reset });
@@ -728,6 +808,7 @@ async function boot(preferTree) {
   }
   store.set('ft-has-account', '1');
   ME = me.user;
+  if (!me.user.verified) return showAuth('verify', { email: me.user.email, wait: 0 });
   TREES = me.trees;
   if (me.user.lang && me.user.lang !== getLang() && !store.get('ft-lang')) await setLang(me.user.lang);
   if (invite) {
@@ -846,6 +927,9 @@ async function boot(preferTree) {
     } catch (err) { toast(err.message); }
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ME) sync(); });
+  document.querySelectorAll('[data-theme-set]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); setTheme(b.dataset.themeSet); }));
+  $('#authThemeBtn').onclick = () => setTheme({ auto: 'light', light: 'dark', dark: 'auto' }[getTheme()]);
+  paintTheme();
 }
 
 // Fictional sample family, loaded only when an editor asks for it.

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Family tree</title>
 <meta name="theme-color" content="#1f4d3a">
+<script>try{var t=localStorage.getItem('ft-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='12' r='10' fill='%232f7d5b'/%3E%3Crect x='14' y='18' width='4' height='12' rx='2' fill='%231f4d3a'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -24,6 +25,9 @@
   <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 010 6.4M18 14.8c2 .7 3.2 2.4 3.5 5.2"/></g></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></g></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 000-17z" fill="currentColor"/></g></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
@@ -61,6 +65,12 @@
         <button id="userBtn" class="avatar" data-i18n-aria="account" aria-haspopup="true"></button>
         <div id="userMenu" class="menu" hidden>
           <p id="menuWho" class="who"></p>
+          <div class="themes" role="group" data-i18n-aria="theme">
+            <button data-theme-set="auto" data-i18n-aria="theme_auto"><svg class="ic"><use href="#i-auto"/></svg></button>
+            <button data-theme-set="light" data-i18n-aria="theme_light"><svg class="ic"><use href="#i-sun"/></svg></button>
+            <button data-theme-set="dark" data-i18n-aria="theme_dark"><svg class="ic"><use href="#i-moon"/></svg></button>
+          </div>
+          <hr>
           <button data-m="profile" data-i18n="your_name"></button>
           <button data-m="password" data-i18n="change_password"></button>
           <button data-m="admin" class="admin-only" data-i18n="site_stats"></button>
@@ -90,6 +100,7 @@
 
 <section id="auth" class="auth" hidden>
   <div class="authlang menuwrap">
+    <button id="authThemeBtn" class="ibtn" data-i18n-aria="theme"><svg class="ic"><use href="#i-auto"/></svg></button>
     <button id="authLangBtn" class="ibtn" data-i18n-aria="language"><svg class="ic"><use href="#i-globe"/></svg><span id="authLangName"></span></button>
     <div id="authLangMenu" class="menu langs" hidden></div>
   </div>
@@ -99,6 +110,7 @@
     <p id="authLead" class="muted"></p>
     <form id="authForm" novalidate></form>
     <p id="authErr" class="err" role="alert"></p>
+    <p class="byline"><span data-i18n="created_by"></span> <a href="https://amerhabib.com" target="_blank" rel="noopener">Amer Habib</a></p>
   </div>
 </section>
 
