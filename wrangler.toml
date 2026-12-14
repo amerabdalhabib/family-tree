@@ -24,3 +24,6 @@ MAX_PEOPLE_PER_TREE = "50000"
 ADMIN_EMAILS = ""
 APP_URL = ""
 MAIL_FROM = "Family Tree <noreply@example.com>"
+N8N_MAIL_URL = ""          # n8n webhook that sends the mail
+TURNSTILE_SITE_KEY = ""    # public key of the Turnstile widget
+# Secrets (never put these here): wrangler secret put N8N_MAIL_SECRET / TURNSTILE_SECRET

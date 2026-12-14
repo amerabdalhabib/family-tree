@@ -12,8 +12,12 @@ services:
       MAX_TREES_PER_USER: "10"
       MAX_PEOPLE_PER_TREE: "50000"
       ADMIN_EMAILS: ""                      # extra site admins, comma-separated
-      # Password-reset email via Resend (https://resend.com). Without these, reset links are printed to the logs.
-      RESEND_API_KEY: ""
+      # Email (sign-up codes, password reset) goes through an n8n webhook. Without N8N_MAIL_URL, mails are printed to the logs.
+      N8N_MAIL_URL: ""                      # e.g. https://n8n.example.com/webhook/family-tree/mail
+      N8N_MAIL_SECRET: ""                   # sent as header x-ft-key; the workflow checks it
+      # Cloudflare Turnstile bot check on sign-up, login and forgot-password. Leave empty to skip it.
+      TURNSTILE_SITE_KEY: ""
+      TURNSTILE_SECRET: ""
       MAIL_FROM: "Family Tree <noreply@example.com>"
     volumes:
       - family-tree-data:/data

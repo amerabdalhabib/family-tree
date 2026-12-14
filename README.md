@@ -83,3 +83,14 @@ Copy `public/locales/en.json` to `public/locales/<code>.json` and translate the 
 ## License
 
 MIT
+
+
+## Sign-up, login, bot check and email
+
+- **Sign-up** needs a 6-digit code sent to the email address (15 minutes, 5 tries, resend every 60 s). The very first account skips it so a fresh install cannot lock itself out.
+- **Cloudflare Turnstile** (free) guards sign-up, login and forgot-password. Create a widget at dash.cloudflare.com, then set `TURNSTILE_SITE_KEY` (public) and `TURNSTILE_SECRET` (secret). With no secret the check is skipped.
+- **Email through n8n**: import a workflow with a POST webhook that checks the `x-ft-key` header and sends `{to, subject, html, text}`. Set `N8N_MAIL_URL` and the secret `N8N_MAIL_SECRET`. With no URL, codes and links are printed to the server log.
+- **Dark mode**: Auto / Light / Dark, under the account menu and on the sign-in screen.
+- Sign-ups can be opened and closed from the admin panel (the `signup_open` row in the `settings` table overrides `ALLOW_SIGNUP`).
+
+On Cloudflare: `wrangler secret put TURNSTILE_SECRET` and `wrangler secret put N8N_MAIL_SECRET`.
