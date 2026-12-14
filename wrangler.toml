@@ -3,6 +3,8 @@ main = "src/worker.js"
 compatibility_date = "2025-09-01"
 
 # The tree UI (./public) is served as static assets; /api/* runs in the Worker.
+routes = [{ pattern = "family.amerhabib.com", custom_domain = true }]
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
@@ -16,16 +18,16 @@ binding = "DB"
 database_name = "family-tree"
 database_id = "510358f2-691d-4dea-b41e-cb1fb83f4cc4"
 
-# Service settings (see README). Secrets go in with:  npx wrangler secret put RESEND_API_KEY
+# Service settings (see README). Secrets go in with:  npx wrangler secret put TURNSTILE_SECRET
 [vars]
 ALLOW_SIGNUP = "true"
 MAX_TREES_PER_USER = "10"
 MAX_PEOPLE_PER_TREE = "50000"
 ADMIN_EMAILS = ""
-APP_URL = ""
-MAIL_FROM = "Family Tree <noreply@example.com>"
-N8N_MAIL_URL = ""          # n8n webhook that sends the mail
-TURNSTILE_SITE_KEY = ""    # public key of the Turnstile widget
+APP_URL = "https://family.amerhabib.com"
+MAIL_FROM = "Open Family Tree <noreply@amerhabib.com>"
+N8N_MAIL_URL = "https://n8n.creo.com.bd/webhook/family-tree/mail"          # n8n webhook that sends the mail
+TURNSTILE_SITE_KEY = "0x4AAAAAAA_QnRd7c0Gk7B0g"    # public key of the Turnstile widget
 # Secrets (never put these here): wrangler secret put N8N_MAIL_SECRET / TURNSTILE_SECRET
 
 # Daily backup of every tree as a GEDCOM file. Enable R2 in the Cloudflare dashboard, create the bucket
